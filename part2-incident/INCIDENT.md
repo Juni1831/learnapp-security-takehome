@@ -28,37 +28,38 @@ Evidence: `cloudtrail.jsonl` (40 events). Records have no `eventID`, so I cite f
 
 **Legitimate vs attacker.** The job is one fixed pattern: source 192.0.2.200, the `report-exporter` user agent, 02:00-02:07 only, three S3 calls, no errors, never `GetObject`, never IAM, STS or EC2 (Q1, Q2). The other 22 events differ on every point. The 8 and 9 Jul job runs match the pre-leak runs exactly, so I found no disguised attacker activity inside the job's pattern.
 
-**Odd findings and decisions**
+**Open questions**
 
-- L30 is one identity check from a third IP with a differently formatted Boto3 user agent. Possibly a second party, possibly the intern. Decision: treat as hostile, ask the intern.
-- The commit message says "run report locally" but the log has no local run. How the file left the VM is open.
-- The attacker listed `reports/` (L25) but never read a report object (Q5).
+- L30 is one identity check from a third IP. It could be a second party or the intern. Treated as hostile; ask the intern.
+- The commit message says "run report locally", but the log shows no local run. How the file left the VM is unknown.
 
 **Remaining risk**
 
-- K1 and K2 are both active as far as the export shows. Next expected fetch: 10 Jul about 03:10.
-- The attacker holds `UpdateAccessKey` and `DeleteAccessKey` on this user: they can re-enable a key we disable, or delete K1 and break the job.
-- The downloaded data cannot be recalled. 72-hour GDPR and UK GDPR clock ends 12 Jul 06:00.
-- No STS token calls except `GetCallerIdentity` (Q8), so no temporary credentials outlive the keys.
-- Not visible in this export: other principals, forks of the repo, user counts per export.
+- Both keys are still active. The next fetch is expected on 10 Jul at about 03:10.
+- The attacker can re-enable a key we disable, or delete K1 and break the job: the policy lets this user manage its own keys.
+- The downloaded data cannot be recalled. The 72-hour GDPR and UK GDPR clock ends on 12 Jul at 06:00.
+- No temporary credentials were issued (Q8), so nothing outlives the keys.
+- Not visible in this export: other principals, forks of the repository, the number of users per export.
 
 ## 2. Containment and rotation plan
 
-Now: 9 Jul 06:00. Next job run: 10 Jul 02:00. Steps 1-4 within the hour, 5-7 by 18:00.
+Now: 9 Jul 06:00. Next job run: 10 Jul 02:00. Steps 1 to 4 within the hour, 5 to 7 by 18:00.
 
-1. **Preserve evidence.** Copy CloudTrail for this user and the three IPs (all regions) to a restricted bucket. Save `list-access-keys`, last-used data for K1 and K2, the user's policies and `list-object-versions` for both buckets.
-2. **Cut attacker access. Access is cut here for everyone except the job.** An admin attaches an inline deny policy to the user: deny `iam:*`; deny `*` when `aws:SourceIp` is not `192.0.2.200/32` and `aws:ViaAWSService` is false.
-   Check before: all 18 job calls come from that IP (Q2). Check after: K1 from another network is denied, a list call from the VM works.
-   Why first: the attacker can undo a deactivation of K2 by using K1. This also blocks presigned URLs.
-3. **Deactivate K2** (`UpdateAccessKey` Inactive, no delete yet). Check before: K2 is never used from the NAT (Q11).
-4. **Check for other footholds and tampering.** Only K1 and K2 exist (IAM limit is two per user); no user `support-backup`; no p3 instances; bucket policies unchanged; account-wide search for the three IPs and both keys; object versions for 7-9 Jul match the job's writes.
-5. **Build the replacement.** IAM role and instance profile for the VM, IMDSv2 required. Policy: `s3:ListBucket` on `learnapp-reports-prod` limited to `reports/`; `s3:PutObject` on `reports/*` and `exports/*`. No `s3:GetObject` (the job never calls it, Q2), no `s3:ListAllMyBuckets`, no `iam:*`.
-6. **Move the job.** Attach the profile, remove the key from the job's config (a static key in config wins over the role), run the job once by hand. Check: CloudTrail shows the three job calls with `userIdentity.type` = `AssumedRole`, no errors.
-7. **Deactivate K1. The leaked key is dead here.** Check before: step 6 passed and K1 has not been used since the switch. If step 6 slips past 02:00, leave K1 active one more night; step 2 already blocks the attacker.
-8. **Watch the 10 Jul 02:00 run** and confirm to Finance and CS. Expect denied calls from 203.0.113.201 near 03:10.
-9. **Delete credentials.** After one clean nightly run: delete K1, K2, then the IAM user and its policy. Check before: step 1 evidence is stored and neither key was used from the NAT since step 6. End state: no long-lived key for this job.
-10. **Harden.** Bucket policies allow only the job role and named readers, deny non-TLS; versioning on; expiry for old user exports. The statement is called `SelfManageKeysCompanyBaseline`: find and remove it on every other service user.
-11. **Repository and alerting.** Delete `local.env`, add it to `.gitignore`, scan history for other secrets, enable push protection. History rewrite is not the fix, because the commit is in clones and forks; deleting the key is. Route secret-scanning alerts to on-call with a named owner and send a test alert.
+| # | Step | Check first |
+|---|---|---|
+| 1 | **Preserve evidence.** Copy CloudTrail for this user and the three IPs to a restricted bucket. Save the key list, last-used data, the user's policies and the object versions of both buckets. | |
+| 2 | **Cut attacker access.** An admin attaches a deny policy to the user: deny `iam:*`, and deny everything not coming from `192.0.2.200/32`. **Access is cut here for everyone except the job.** | All 18 job calls come from that IP (Q2). Afterwards: K1 from another network is denied; a list call from the VM works. |
+| 3 | **Deactivate K2**, no delete yet. | K2 was never used from the job's IP (Q11). |
+| 4 | **Look for other footholds.** Only K1 and K2 exist; no user `support-backup`; no p3 instances; bucket policies unchanged; object versions of 7 to 9 Jul match the job's writes. | |
+| 5 | **Build the replacement.** An IAM role and instance profile for the VM, IMDSv2 required. List on `reports/`, put on `reports/*` and `exports/*`. No `GetObject`, no `ListAllMyBuckets`, no `iam:*`. | The job never calls `GetObject` (Q2). |
+| 6 | **Move the job.** Attach the profile, remove the key from the job's config, run the job once by hand. | CloudTrail shows the three job calls as `AssumedRole`, no errors. |
+| 7 | **Deactivate K1. The leaked key is dead here.** | Step 6 passed and K1 is unused since the switch. If step 6 slips past 02:00, leave K1 one more night; step 2 already blocks the attacker. |
+| 8 | **Watch the 10 Jul 02:00 run** and confirm to Finance and Customer Success. | Expect denied calls from `203.0.113.201` near 03:10. |
+| 9 | **Delete credentials.** After one clean nightly run: delete K1, K2, then the IAM user and its policy. **No long-lived key remains for this job.** | Evidence from step 1 is stored; neither key was used since step 6. |
+| 10 | **Harden.** Bucket policies allow only the job role and named readers; versioning on; expiry for old exports. Remove the self-manage-keys statement from every other service user. | |
+| 11 | **Repository and alerting.** Delete `local.env`, add it to `.gitignore`, scan history, enable push protection. Route secret-scanning alerts to on-call and send a test alert. | |
+
+Why step 2 comes before step 3: the leaked key can switch a deactivated key back on. Why history rewrite is not the fix: the commit is already in clones and forks; deleting the key is what ends the exposure.
 
 ## 3. Detection
 

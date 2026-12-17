@@ -12,21 +12,58 @@ The log is a sample, so every count is a lower bound.
 
 ## Task 1: attack and abuse patterns
 
-| # | Pattern | Evidence | Stopped today? | Severity and why | Beyond the WAF |
-|---|---|---|---|---|---|
-| A1 | **Webshell on the blog** | 16 requests to `/blog/wp-content/uploads/2026/07/cache.php` from `198.51.100.210` and `.211` (ASN 64504), 7 to 13 Jul. `c=id` returns `uid=33(www-data)`; `c=cat ../../../wp-config.php` returns `DB_PASSWORD`; `c=env` returns `AWS_ACCESS_KEY_ID`; 3 POSTs "binary upload accepted". Q1 | No, 0 of 16 | **High.** Remote code execution is confirmed, credentials are stolen. | Isolate and snapshot the VM, rebuild from a clean image, rotate the WordPress DB password and the AWS key, review CloudTrail for that key, find the entry point (the first request is at the start of the sample, so the upload is older than the log). The origin IP is public, so the attacker can skip Cloudflare (task 5). |
-| A2 | **SQL injection and Log4Shell probes on the API** | 36 requests to `/api/v1/search` from `203.0.113.200` (ASN 64502) with `' OR '1'='1`, `UNION SELECT email,password_hash FROM users`, `../../../etc/passwd`, and `${jndi:ldap://...}` in query and User-Agent. 18 return HTTP 500 with database errors ("syntax error at or near OR", "column count mismatch"). Q2 | No on the API: all 36 show `skip` by "Skip WAF for API". Yes on `/blog/`: the same client was blocked 10 times by the managed ruleset. | **High.** The database errors show user input reaches the SQL parser. The attacker is counting columns for a UNION that reads password hashes. | Parameterised queries in the search handler, generic error responses, review database logs for a UNION that succeeded, confirm no Java service logs these headers, block outbound LDAP from the cluster. |
-| A3 | **Credential stuffing** | 900 `POST /api/v1/auth/login` on 10 Jul 13:00 to 14:06 from 60 IPs in ASN 64501 across 5 countries, one User-Agent (Chrome/109), exactly 15 attempts per IP, at most 4 per minute per IP. 896 fail, **4 succeed**. Q3 | No, 0 of 900. The limit is 30 per minute per IP. | **High.** Four customer accounts are taken over. | Lock and reset the 4 accounts and end their sessions, notify the users. In the app: bot check on the web login (Turnstile), per-account throttling, breached-password check, MFA. |
-| A4 | **Voucher enumeration** | 640 `POST /api/v2/vouchers/check` from one IP `198.51.100.77` (ASN 64503), `python-httpx`, 10 to 13 Jul, about one request every 9 minutes on average and at most 3 in a minute. **130 return `{"valid": true}`**. Q4 | No, 0 of 640 | **Medium.** Direct revenue loss and fraud, but no personal data and a bounded value. A 20% hit rate suggests guessable codes. | Invalidate or watch the 130 codes. In the app: require a signed-in user, limit attempts per account, use long random codes. |
-| A5 | **WordPress password guessing** | From `203.0.113.45` and `.46` (ASN 64500): 260 `POST /blog/wp-login.php`, all "incorrect password"; 150 `POST /blog/xmlrpc.php` each carrying a `system.multicall` of about 500 logins, about 75,000 guesses, all failed. Q5 | Partly. 12 GETs were challenged; all 410 POSTs passed. Rule 13 matched GET only and rule 3 (xmlrpc) is disabled. | **Medium.** No success in the sample, but the blog runs with old plugins and one guess is enough. | SSO in front of wp-login (task 5), MFA plugin, disable XML-RPC in WordPress if the marketing plugin does not need it. |
-| A6 | **Scanner noise** | 30 requests with `zgrab` from 20 IPs in three cloud ASNs for `/.env`, `/.git/config`, `/phpinfo.php`, `wp-config.php.bak`, `/api/v0/users`. Q6 | Yes, 30 of 30 | **Low.** Internet background noise, already blocked. | None. |
+| # | Pattern | Requests | Stopped today | Severity |
+|---|---|---|---|---|
+| A1 | Webshell on the blog | 16 | 0 | **High** |
+| A2 | SQL injection and Log4Shell probes on the API | 46 | 10 (blog only) | **High** |
+| A3 | Credential stuffing on login | 900 | 0 | **High** |
+| A4 | Voucher enumeration | 640 | 0 | **Medium** |
+| A5 | WordPress password guessing | 422 | 12 | **Medium** |
+| A6 | Scanner noise | 30 | 30 | **Low** |
 
-Two things that are not attacks but are faults of the current configuration:
+### A1. Webshell on the blog (High)
 
-| # | Fault | Evidence | Fix |
-|---|---|---|---|
-| F1 | Rule 4 blocks the Android background downloader | 85 requests, 85 different IPs in DE, FR, PL, IT and ES, `okhttp/4.12.0`, all `GET /api/v1/media/download`, all 403. Q7 | Exception for that path and method until app v6. |
-| F2 | Login rate limit blocks a school | `203.0.113.150` (DE, ASN 3320), 9 Jul 07:00:00 to 07:00:55: 44 logins with 18 different LearnApp versions, 30 succeed, 14 get 429, then the IP is blocked for 10 minutes. Class hours and a NAT, as the traffic notes describe. Q8 | Threshold raised, block shortened to 60 s. |
+- **Evidence (Q1):** 16 requests to `/blog/wp-content/uploads/2026/07/cache.php` from `198.51.100.210` and `.211` (ASN 64504). `c=id` returns `uid=33(www-data)`, `c=cat ../../../wp-config.php` returns `DB_PASSWORD`, `c=env` returns `AWS_ACCESS_KEY_ID`. Three POSTs: "binary upload accepted".
+- **Stopped?** No. Rule 18 blocks PHP only outside `/blog/`.
+- **Why High:** remote code execution is confirmed and credentials are stolen.
+- **Beyond the WAF:** isolate and snapshot the VM, rebuild it from a clean image, rotate the database password and the AWS key, review CloudTrail for that key. The first request is at the start of the sample, so the upload is older than the log. The origin IP is public, so the attacker can skip Cloudflare (task 5).
+
+### A2. SQL injection and Log4Shell probes (High)
+
+- **Evidence (Q2):** 36 requests to `/api/v1/search` from `203.0.113.200` (ASN 64502) with `' OR '1'='1`, `UNION SELECT email,password_hash FROM users`, `../../../etc/passwd` and `${jndi:ldap://...}`. 18 return HTTP 500 with database errors.
+- **Stopped?** Not on the API: all 36 show `skip` by "Skip WAF for API". The same client was blocked 10 times on `/blog/` by the managed ruleset.
+- **Why High:** the errors show that user input reaches the SQL parser. The attacker is counting columns to read password hashes.
+- **Beyond the WAF:** parameterised queries, generic error responses, check database logs for a UNION that succeeded, block outbound LDAP from the cluster.
+
+### A3. Credential stuffing (High)
+
+- **Evidence (Q3):** 900 `POST /api/v1/auth/login` on 10 Jul, 13:00 to 14:06, from 60 IPs in ASN 64501 across 5 countries. One User-Agent, exactly 15 attempts per IP, at most 4 per minute per IP. 896 fail, **4 succeed**.
+- **Stopped?** No. The limit is 30 per minute per IP.
+- **Why High:** four customer accounts are taken over.
+- **Beyond the WAF:** lock and reset the 4 accounts, end their sessions, notify the users. In the app: a bot check on web login, per-account throttling, a breached-password check, MFA.
+
+### A4. Voucher enumeration (Medium)
+
+- **Evidence (Q4):** 640 `POST /api/v2/vouchers/check` from one IP, `198.51.100.77` (ASN 64503), `python-httpx`, 10 to 13 Jul. About one request every 9 minutes, at most 3 in a minute. **130 return `{"valid": true}`**.
+- **Stopped?** No. The endpoint has no rate limit.
+- **Why Medium:** revenue loss and fraud, but no personal data. A 20% hit rate suggests guessable codes.
+- **Beyond the WAF:** invalidate or watch the 130 codes. In the app: require a signed-in user, limit attempts per account, use long random codes.
+
+### A5. WordPress password guessing (Medium)
+
+- **Evidence (Q5):** from `203.0.113.45` and `.46` (ASN 64500): 260 `POST /blog/wp-login.php`, and 150 `POST /blog/xmlrpc.php` each carrying about 500 logins in one `system.multicall`. About 75,000 guesses, all failed.
+- **Stopped?** Barely. 12 GETs were challenged; all 410 POSTs passed. Rule 13 matches GET only and rule 3 (xmlrpc) is disabled.
+- **Why Medium:** no success in the sample, but the blog has old plugins and one guess is enough.
+- **Beyond the WAF:** SSO in front of wp-login (task 5), an MFA plugin, disable XML-RPC in WordPress if the marketing plugin does not need it.
+
+### A6. Scanner noise (Low)
+
+- **Evidence (Q6):** 30 `zgrab` requests from 20 IPs for `/.env`, `/.git/config`, `/phpinfo.php`, `wp-config.php.bak`, `/api/v0/users`. All 30 blocked. Internet background noise; nothing to do.
+
+### Two faults in the current rules (not attacks)
+
+- **F1. Rule 4 blocks the Android media downloader (Q7).** 85 requests from 85 IPs in DE, FR, PL, IT and ES, `okhttp/4.12.0`, all `GET /api/v1/media/download`, all 403. Fix: an exception for that path and method until app v6.
+- **F2. The login rate limit blocks a school (Q8).** `203.0.113.150` (DE), 9 Jul 07:00:00 to 07:00:55: 44 logins from 18 different app versions; 30 succeed, 14 get 429, then the IP is blocked for 10 minutes. Fix: higher threshold, 60-second block.
 
 ### What changed in `zone.tf` and why
 
