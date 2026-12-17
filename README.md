@@ -32,6 +32,6 @@ Everything here is fictional, as in the assignment package.
 
 ## Fictional secrets
 
-No secret value from the package is quoted. Two fictional access key IDs from the CloudTrail export appear in `part2-incident/INCIDENT.md`; both end in `EXAMPLE`. No allowlist entry was needed.
+No secret value from the package is quoted. Two fictional access key IDs from the CloudTrail export appear in `part2-incident/INCIDENT.md` (lines 5 and 105), because the incident turns on telling the leaked key from the one the attacker created. gitleaks flags them, so `.gitleaksignore` holds exactly those two fingerprints. No rule is disabled and no path is allowlisted.
 
 Assumptions are listed in each part.

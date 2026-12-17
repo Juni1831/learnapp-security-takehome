@@ -1,0 +1,5 @@
+# Two fictional AWS access key IDs from the provided CloudTrail export, quoted in
+# part2-incident/INCIDENT.md to name the leaked key and the attacker-created key.
+# Key IDs only, no secret values. One fingerprint per finding; see README.md.
+35303dd9ec9ee921839edbfb15b011969d093cad:part2-incident/INCIDENT.md:aws-access-token:5
+35303dd9ec9ee921839edbfb15b011969d093cad:part2-incident/INCIDENT.md:aws-access-token:105

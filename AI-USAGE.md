@@ -18,7 +18,7 @@ The log and CloudTrail analysis was done with `jq` and Python run by the agent. 
 | Detection rule fires on the attack and not on the job | The same predicate run with `jq` on the export: 22 of 40 events, 0 of 18 job events |
 | Import fix rejects code-execution payloads | The two changed functions were run standalone against ten inputs, three of them `!!python` payloads |
 | YAML manifests and workflows are well formed | Parsed with PyYAML |
-| Terraform is valid and formatted | `scripts/check.sh` and the CI workflow. The agent's environment had no `terraform` binary, so CI is the first real validation |
+| Terraform is valid and formatted | `terraform fmt -check` and `terraform validate` in the CI workflow, on all three Terraform directories. The agent's environment had no `terraform` binary, so CI was the first real validation |
 
 ## Where the AI was wrong, and how it was caught
 
@@ -27,7 +27,8 @@ The log and CloudTrail analysis was done with `jq` and Python run by the agent. 
 3. **Manager update in Part 2.** The first draft said that access was "already blocked". Nothing had been blocked at the time the update is written. The line was replaced with a truthful status.
 4. **Rate limiting in Part 1.** An early summary described the voucher enumeration as about one request per minute. The query shows 640 requests over four days, about one every nine minutes, with a peak of three in a minute. That number changed the conclusion: a 60-second per-IP limit cannot stop it, so the rule is a ceiling and the fix is in the application.
 5. **KMS key policy in Part 3.** The first version had no alias actions. With no account-root statement in the policy, Terraform could not have created the alias. Caught on a second read of the policy against the resources in the same file.
-6. **Rollout plan in Part 1.** The first version was about 650 words against a limit of 500 and had to be cut.
+6. **Secret scan.** The assistant assumed gitleaks ignores AWS key IDs ending in `EXAMPLE` and wrote in the README that no allowlist entry was needed. The first CI run failed on exactly those two IDs. Fixed with two fingerprints in `.gitleaksignore`, and the README now says so.
+7. **Rollout plan in Part 1.** The first version was about 650 words against a limit of 500 and had to be cut.
 
 ## What I would not trust from the AI without checking
 
