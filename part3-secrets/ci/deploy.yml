@@ -8,11 +8,9 @@
 #   - CI no longer pushes anything. Argo CD deploys; this workflow decides
 #     whether a change is allowed to get there.
 #
-# Action pinning: the two commit SHAs below are written from memory and could
-# not be checked here (no network). Verify each one before use, for example
-#   git ls-remote https://github.com/actions/checkout v4.2.2
-# and replace it if it differs. Keep actions pinned by full SHA: a tag such
-# as v4 can be moved to different code by whoever controls the action.
+# Action pinning: actions are pinned by full commit SHA, checked against the
+# tag with git ls-remote. A tag such as v4 can be moved to different code by
+# whoever controls the action; a commit SHA cannot.
 name: deploy
 
 on:
@@ -44,7 +42,7 @@ jobs:
       group: verify-${{ github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2, verify
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -72,7 +70,7 @@ jobs:
       # requests skip the image check here; it runs again in release-gate.
       - name: AWS credentials (read-only, pull request role)
         if: github.event.pull_request.head.repo.full_name == github.repository
-        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2, verify
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
         with:
           role-to-assume: arn:aws:iam::111122223333:role/gha-platform-gitops-pr
           role-session-name: pr-${{ github.event.pull_request.number }}
@@ -102,12 +100,12 @@ jobs:
       group: production
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2, verify
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
 
       - name: AWS credentials (deploy role)
-        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2, verify
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
         with:
           role-to-assume: arn:aws:iam::111122223333:role/gha-platform-gitops-deploy
           role-session-name: release-${{ github.run_id }}

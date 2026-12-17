@@ -31,6 +31,6 @@ The log and CloudTrail analysis was done with `jq` and Python run by the agent. 
 
 ## What I would not trust from the AI without checking
 
-- Provider argument names and action commit SHAs written from memory. The two SHAs in `part3-secrets/ci/deploy.yml` are marked for verification for this reason.
+- Provider argument names and action commit SHAs written from memory. The two SHAs in `part3-secrets/ci/deploy.yml` were checked against the tags with `git ls-remote` before they were kept.
 - Scanner behaviour described from memory. Part 4 does not claim any scanner result that was not produced by a run.
 - Any statement that a configuration "validates". That says nothing about who can assume a role; the trust and key policies were read line by line for that.
