@@ -1,0 +1,29 @@
+# Lines for policy.csv in the argocd-rbac-cm ConfigMap.
+# Also set policy.default to "" there: a user without a group sees nothing.
+# Object format for applications: <project>/<application>.
+# Group names are the SSO groups (fictional, GitHub teams style).
+#
+#                      staging                  production
+# orders developers    view, sync               view
+# orders release       view, sync               view, sync, roll back, restart
+# platform             everything               everything
+#
+# In Argo CD a rollback is authorised by the "sync" action. Nobody outside
+# platform has create, update, delete or override: applications cannot be
+# repointed or deleted, and a sync can only apply what is in git ("override"
+# would allow syncing local manifests).
+
+# Developers of the orders team
+p, role:orders-developer, applications, get, orders/*, allow
+p, role:orders-developer, applications, sync, orders/*-staging, allow
+p, role:orders-developer, logs, get, orders/*-staging, allow
+
+# Release group of the orders team (team lead and on-call, 2 to 4 people)
+p, role:orders-release, applications, get, orders/*, allow
+p, role:orders-release, applications, sync, orders/*, allow
+p, role:orders-release, applications, action/apps/Deployment/restart, orders/*, allow
+p, role:orders-release, logs, get, orders/*, allow
+
+g, learnapp:orders-developers, role:orders-developer
+g, learnapp:orders-release, role:orders-release
+g, learnapp:platform, role:admin

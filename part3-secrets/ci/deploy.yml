@@ -1,0 +1,120 @@
+# Corrected .github/workflows/deploy.yml for learnapp/platform-gitops.
+#
+# What changed against the original:
+#   - no IAM user, no access key: AWS access through OIDC, two roles
+#     (terraform/github.tf), each with one read-only ECR action
+#   - a pull request runs checks only; it has no credential that can change
+#     anything in AWS, in the cluster or in the repository
+#   - CI no longer pushes anything. Argo CD deploys; this workflow decides
+#     whether a change is allowed to get there.
+#
+# Action pinning: the two commit SHAs below are written from memory and could
+# not be checked here (no network). Verify each one before use, for example
+#   git ls-remote https://github.com/actions/checkout v4.2.2
+# and replace it if it differs. Keep actions pinned by full SHA: a tag such
+# as v4 can be moved to different code by whoever controls the action.
+name: deploy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# Nothing by default; each job states what it needs.
+permissions: {}
+
+env:
+  AWS_REGION: eu-west-1
+  ECR_REGISTRY: 111122223333.dkr.ecr.eu-west-1.amazonaws.com
+  # Pin by digest (image@sha256:...) before use. Digest not known here.
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.18.4
+
+jobs:
+  # Runs unreviewed code, so it gets no repository secrets and a role that
+  # can only read image scan results.
+  verify:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: verify-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2, verify
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Secret scan of the commits in this pull request
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" \
+            -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0=/repo \
+            "$GITLEAKS_IMAGE" detect --source /repo --redact --no-banner \
+            --log-opts "${BASE_SHA}..${HEAD_SHA}"
+
+      - name: No Secret manifests in git
+        run: |
+          if grep -rnE '^kind:[[:space:]]*Secret[[:space:]]*$' apps; then
+            echo "::error::Secret manifests are not allowed. Use an ExternalSecret."
+            exit 1
+          fi
+
+      # A workflow started from a fork cannot get an OIDC token. Those pull
+      # requests skip the image check here; it runs again in release-gate.
+      - name: AWS credentials (read-only, pull request role)
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2, verify
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/gha-platform-gitops-pr
+          role-session-name: pr-${{ github.event.pull_request.number }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Images are pinned by digest and have no critical or high finding
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        run: ./ci/verify-images.sh apps
+
+  # Runs only for commits on main, inside the GitHub environment "production".
+  # Environment settings (repository settings, not in this file):
+  #   deployment branches: main only
+  #   required reviewers:  optional. The human approval for production is the
+  #                        Argo CD sync by the release group.
+  # The OIDC subject of this job is
+  #   repo:learnapp/platform-gitops:environment:production
+  # which is the only subject the deploy role trusts.
+  release-gate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2, verify
+        with:
+          persist-credentials: false
+
+      - name: AWS credentials (deploy role)
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2, verify
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/gha-platform-gitops-deploy
+          role-session-name: release-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Same check again on the merged commit: scan results change over time,
+      # and fork pull requests were not checked above. The release group syncs
+      # production in Argo CD only when this job is green.
+      - name: Images are pinned by digest and have no critical or high finding
+        run: ./ci/verify-images.sh apps
