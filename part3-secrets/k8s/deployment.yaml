@@ -1,0 +1,93 @@
+# orders-api with the settings that make a credential change safe.
+# Changes against the current manifest are marked with "CHANGED".
+---
+# CHANGED: own service account, without an AWS role and without an API token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: orders-api
+  namespace: orders
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+  namespace: orders
+  annotations:
+    # CHANGED: Stakater Reloader restarts the pods when this Secret changes.
+    # Run Reloader with reloadStrategy=annotations, so the restart is a
+    # pod-template annotation and Argo CD selfHeal does not revert it.
+    secret.reloader.stakater.com/reload: orders-api-env
+spec:
+  replicas: 3
+  # CHANGED: a new pod must stay ready for 30 s before the next old pod goes.
+  minReadySeconds: 30
+  progressDeadlineSeconds: 600
+  # CHANGED: never fewer than 3 serving pods; one extra pod at a time.
+  # Peak during a rollout: 4 pods x 20 connections = 80 (see ROTATION.md).
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels: {app: orders-api}
+  template:
+    metadata:
+      labels: {app: orders-api}
+    spec:
+      serviceAccountName: orders-api
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: orders-api
+          # Tag kept from the current manifest. CI requires a digest
+          # (image@sha256:...); no real digest exists for this fictional image.
+          image: 111122223333.dkr.ecr.eu-west-1.amazonaws.com/orders-api:2.41.0
+          env:
+            - name: DB_HOST
+              value: orders-db.cluster-xyz.eu-west-1.rds.amazonaws.com
+            # CHANGED: user name from the secret, it alternates on rotation.
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: orders-api-env
+                  key: DB_USER
+            # CHANGED: Secret written by External Secrets.
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: orders-api-env
+                  key: DB_PASSWORD
+            - name: DB_POOL_SIZE
+              value: "20"
+          ports:
+            - containerPort: 8080
+          # CHANGED: the safety interlock of the rotation. ASSUMPTION: the app
+          # has (or gets) an endpoint that returns 200 only after a database
+          # query succeeded. A pod with a wrong login then never becomes ready,
+          # the rollout stops, and the old pods keep serving.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 3
+          # CHANGED: keep serving while the endpoint is removed, then let the
+          # app drain. Needs a sleep binary in the image.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "10"]
+---
+# CHANGED: node drains cannot take more than one pod at a time.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: orders-api
+  namespace: orders
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels: {app: orders-api}
