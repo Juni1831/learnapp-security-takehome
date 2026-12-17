@@ -8,6 +8,8 @@ One tool: **Claude** (Anthropic), used as a coding agent with shell access to th
 - Parts 2, 3 and 4 were drafted by three sub-agents working in parallel, each with a written brief: read the context file first, cite a file and line or a query for every claim, never report output from a tool that was not run, and list what could not be verified.
 - The main session then reviewed their output, in particular every Terraform file line by line.
 
+The Part 4 scanners (gitleaks, pip-audit, trivy, bandit, checkov) were run by me on my own laptop. The assistant had no scanners in its environment; I gave it the raw output and it reconciled the triage table with it.
+
 The log and CloudTrail analysis was done with `jq` and Python run by the agent. Every count in the write-ups comes from a query that was executed, and the queries are in the documents.
 
 ## What was verified, and how
@@ -28,10 +30,11 @@ The log and CloudTrail analysis was done with `jq` and Python run by the agent. 
 4. **Rate limiting in Part 1.** An early summary described the voucher enumeration as about one request per minute. The query shows 640 requests over four days, about one every nine minutes, with a peak of three in a minute. That number changed the conclusion: a 60-second per-IP limit cannot stop it, so the rule is a ceiling and the fix is in the application.
 5. **KMS key policy in Part 3.** The first version had no alias actions. With no account-root statement in the policy, Terraform could not have created the alias. Caught on a second read of the policy against the resources in the same file.
 6. **Secret scan.** The assistant assumed gitleaks ignores AWS key IDs ending in `EXAMPLE` and wrote in the README that no allowlist entry was needed. The first CI run failed on exactly those two IDs. Fixed with two fingerprints in `.gitleaksignore`, and the README now says so.
-7. **Rollout plan in Part 1.** The first version was about 650 words against a limit of 500 and had to be cut.
+7. **Scanner expectations in Part 4.** Before the scans were run, the assistant predicted that trivy would report the database port open to the internet and that a workflow scanner would report `pull_request_target`. I ran the scanners on my laptop: neither was reported, checkov passed the workflow 20 of 20, and trivy's only Critical was open egress. The triage table now says "no tool" for those rows, and the CI gate uses named rules instead of severity for that reason.
+8. **Rollout plan in Part 1.** The first version was about 650 words against a limit of 500 and had to be cut.
 
 ## What I would not trust from the AI without checking
 
 - Provider argument names and action commit SHAs written from memory. The two SHAs in `part3-secrets/ci/deploy.yml` were checked against the tags with `git ls-remote` before they were kept.
-- Scanner behaviour described from memory. Part 4 does not claim any scanner result that was not produced by a run.
+- Scanner behaviour described from memory. Every tool, version and rule ID in `part4-vulnscan/SCAN.md` comes from the output of a real run.
 - Any statement that a configuration "validates". That says nothing about who can assume a role; the trust and key policies were read line by line for that.
