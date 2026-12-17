@@ -23,9 +23,13 @@ locals {
   office_cidr = "192.0.2.0/28"
 
   # Old IOC lists 2025-09, 2025-12 and 2026-03 merged (previously three rules),
-  # plus the sources seen in the 7 to 13 Jul 2026 log sample.
-  # IP blocks are a stopgap: each attack below is also stopped by a rule that
-  # does not depend on the source address (backtest.py --no-ioc).
+  # plus the sources seen in the 7 to 13 Jul 2026 log sample:
+  #   198.51.100.210, 198.51.100.211  webshell operators
+  #   203.0.113.200                   SQL injection and JNDI probes
+  #   203.0.113.45, 203.0.113.46      WordPress brute force
+  #   198.51.100.77                   voucher enumeration
+  # IP blocks are a stopgap: each attack is also stopped by a rule that does
+  # not depend on the source address (backtest.py --no-ioc).
   ioc_ips = [
     "198.18.0.10",
     "198.18.0.11",
@@ -33,12 +37,12 @@ locals {
     "198.18.1.20",
     "198.18.1.21",
     "198.18.2.30",
-    "198.51.100.210", # webshell operator
-    "198.51.100.211", # webshell operator
-    "203.0.113.200",  # SQL injection and JNDI probes
-    "203.0.113.45",   # WordPress brute force
-    "203.0.113.46",   # WordPress brute force
-    "198.51.100.77",  # voucher enumeration
+    "198.51.100.210",
+    "198.51.100.211",
+    "203.0.113.200",
+    "203.0.113.45",
+    "203.0.113.46",
+    "198.51.100.77",
   ]
 
   scripted_clients = join(" or ", [
